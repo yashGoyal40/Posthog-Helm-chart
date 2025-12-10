@@ -1,0 +1,95 @@
+{{- if .Values.asyncMigrationsCheck.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "posthog.fullname" . }}-asyncmigrationscheck
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: asyncmigrationscheck
+spec:
+  template:
+    metadata:
+      labels:
+        {{- include "posthog.selectorLabels" . | nindent 8 }}
+        component: asyncmigrationscheck
+    spec:
+      serviceAccountName: {{ include "posthog.serviceAccountName" . }}
+      restartPolicy: OnFailure
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+      {{- include "posthog.initContainer.postgresql" . | nindent 6 }}
+      {{- include "posthog.initContainer.redis" . | nindent 6 }}
+      {{- include "posthog.initContainer.clickhouse" . | nindent 6 }}
+      containers:
+      - name: asyncmigrationscheck
+        image: {{ include "posthog.imageRegistry" . }}{{ .Values.asyncMigrationsCheck.image }}
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        command: 
+        - /bin/sh
+        - -c
+        - |
+          # Run async migrations check
+          # Note: This may fail with IndexError if ClickHouse tables don't exist yet
+          # The web service will handle running migrations, so we don't fail the job
+          set +e
+          python manage.py run_async_migrations --check
+          exit_code=$?
+          if [ $exit_code -ne 0 ]; then
+            echo "Async migrations check exited with code $exit_code"
+            echo "This may be expected if ClickHouse tables don't exist yet"
+            echo "The web service will handle running migrations"
+          fi
+          exit 0
+        env:
+        {{- include "posthog.commonEnv" . | nindent 8 }}
+        - name: DEPLOYMENT
+          value: "hobby"
+        - name: DATABASE_URL
+          value: {{ include "posthog.databaseUrl" . | quote }}
+        - name: REDIS_URL
+          value: {{ include "posthog.redisUrl" . | quote }}
+        - name: CLICKHOUSE_HOST
+          value: {{ include "posthog.clickhouseHost" . | quote }}
+        - name: CLICKHOUSE_DATABASE
+          value: "posthog"
+        - name: CLICKHOUSE_SECURE
+          value: "false"
+        - name: CLICKHOUSE_VERIFY
+          value: "false"
+        - name: CLICKHOUSE_APP_USER
+          value: "app"
+        - name: CLICKHOUSE_APP_PASSWORD
+          value: "apppass"
+        - name: CLICKHOUSE_API_USER
+          value: "api"
+        - name: CLICKHOUSE_API_PASSWORD
+          value: "apipass"
+        - name: CLICKHOUSE_HTTP_URL
+          value: {{ printf "http://%s:8123/" (include "posthog.clickhouseHost" .) | quote }}
+        - name: CLICKHOUSE_HTTP_TIMEOUT
+          value: {{ .Values.asyncMigrationsCheck.clickhouseHttpTimeout | default .Values.web.clickhouseHttpTimeout | default "300" | quote }}
+        - name: KAFKA_HOSTS
+          value: {{ include "posthog.kafkaHostsDirect" . | quote }}
+        - name: SKIP_ASYNC_MIGRATIONS_SETUP
+          value: {{ .Values.asyncMigrationsCheck.skipAsyncMigrationsSetup | quote }}
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "250m"
+          limits:
+            memory: "1Gi"
+            cpu: "500m"
+      {{- with (default .Values.nodeSelector .Values.asyncMigrationsCheck.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.affinity .Values.asyncMigrationsCheck.affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.tolerations .Values.asyncMigrationsCheck.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

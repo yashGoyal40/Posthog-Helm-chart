@@ -1,0 +1,132 @@
+{{- if .Values.featureFlags.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "posthog.fullname" . }}-feature-flags
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: feature-flags
+spec:
+  replicas: {{ .Values.featureFlags.replicas }}
+  selector:
+    matchLabels:
+      {{- include "posthog.selectorLabels" . | nindent 6 }}
+      component: feature-flags
+  template:
+    metadata:
+      labels:
+        {{- include "posthog.selectorLabels" . | nindent 8 }}
+        component: feature-flags
+    spec:
+      serviceAccountName: {{ include "posthog.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+      {{- include "posthog.initContainer.postgresql" . | nindent 6 }}
+      {{- include "posthog.initContainer.redis" . | nindent 6 }}
+      {{- include "posthog.initContainer.redis7" . | nindent 6 }}
+      {{- if .Values.featureFlags.downloadMmdb }}
+      - name: download-mmdb
+        image: debian:bookworm-slim
+        command:
+        - sh
+        - -c
+        - |
+          apt-get update && apt-get install -y --no-install-recommends curl ca-certificates brotli
+          MMDB_PATH=/share/GeoLite2-City.mmdb
+          MMDB_DIR=$(dirname "$MMDB_PATH")
+          mkdir -p "$MMDB_DIR"
+          echo "Downloading MaxMind GeoLite2 City database..."
+          curl -L 'https://mmdbcdn.posthog.net/' --http1.1 | brotli --decompress --output="$MMDB_PATH" || echo "Warning: Failed to download MaxMind database. You may need to provide your own."
+          if [ -f "$MMDB_PATH" ]; then
+            echo "MaxMind database downloaded successfully to $MMDB_PATH"
+            ls -lh "$MMDB_PATH"
+            echo '{"date": "'"$(date +%Y-%m-%d)"'"}' > /share/GeoLite2-City.json
+            chmod 644 "$MMDB_PATH"
+            chmod 644 /share/GeoLite2-City.json
+          fi
+        volumeMounts:
+        - name: mmdb-share
+          mountPath: /share
+      {{- end }}
+      containers:
+      - name: feature-flags
+        image: {{ include "posthog.imageRegistry" . }}{{ .Values.featureFlags.image }}
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        env:
+        - name: WRITE_DATABASE_URL
+          value: {{ include "posthog.databaseUrl" . | quote }}
+        - name: READ_DATABASE_URL
+          value: {{ include "posthog.databaseUrl" . | quote }}
+        - name: REDIS_URL
+          value: {{ include "posthog.redisUrl" . | quote }}
+        - name: MAXMIND_DB_PATH
+          value: "/share/GeoLite2-City.mmdb"
+        - name: ADDRESS
+          value: "0.0.0.0:8080"
+        - name: PORT
+          value: "8080"
+        - name: HOST
+          value: "0.0.0.0"
+        - name: COOKIELESS_REDIS_HOST
+          value: {{ include "posthog.fullname" . }}-redis7
+        - name: COOKIELESS_REDIS_PORT
+          value: "6379"
+        volumeMounts:
+        - name: mmdb-share
+          mountPath: /share
+        readinessProbe:
+          tcpSocket:
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 5
+        livenessProbe:
+          tcpSocket:
+            port: 8080
+          initialDelaySeconds: 60
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 5
+        resources:
+          {{- toYaml .Values.featureFlags.resources | nindent 10 }}
+      volumes:
+      - name: mmdb-share
+        {{- if .Values.featureFlags.mmdbVolume }}
+        persistentVolumeClaim:
+          claimName: {{ .Values.featureFlags.mmdbVolume.claimName }}
+        {{- else }}
+        emptyDir: {}
+        {{- end }}
+      {{- with (default .Values.nodeSelector .Values.featureFlags.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.affinity .Values.featureFlags.affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.tolerations .Values.featureFlags.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "posthog.fullname" . }}-feature-flags
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: feature-flags
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8080
+    targetPort: 8080
+    protocol: TCP
+    name: http
+  selector:
+    {{- include "posthog.selectorLabels" . | nindent 4 }}
+    component: feature-flags
+{{- end }}

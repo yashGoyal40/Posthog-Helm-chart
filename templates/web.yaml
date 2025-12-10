@@ -1,0 +1,151 @@
+{{- if .Values.web.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "posthog.fullname" . }}-web
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: web
+spec:
+  replicas: {{ .Values.web.replicas }}
+  selector:
+    matchLabels:
+      {{- include "posthog.selectorLabels" . | nindent 6 }}
+      component: web
+  template:
+    metadata:
+      labels:
+        {{- include "posthog.selectorLabels" . | nindent 8 }}
+        component: web
+    spec:
+      serviceAccountName: {{ include "posthog.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+      {{- include "posthog.initContainer.postgresql" . | nindent 6 }}
+      {{- include "posthog.initContainer.redis" . | nindent 6 }}
+      {{- include "posthog.initContainer.clickhouse" . | nindent 6 }}
+      {{- include "posthog.initContainer.clickhouseMigrationTables" . | nindent 6 }}
+      {{- include "posthog.initContainer.kafka" . | nindent 6 }}
+      {{- include "posthog.initContainer.kafkaTopics" . | nindent 6 }}
+      {{- if .Values.web.waitForAsyncMigrationsCheck }}
+      {{- include "posthog.initContainer.asyncMigrationsCheck" . | nindent 6 }}
+      {{- end }}
+      containers:
+      - name: web
+        image: {{ include "posthog.imageRegistry" . }}{{ .Values.web.image }}
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        command: ["/compose/start"]
+        ports:
+        - name: http
+          containerPort: 8000
+          protocol: TCP
+        env:
+        {{- include "posthog.commonEnv" . | nindent 8 }}
+        # DEPLOYMENT=hobby triggers simpler code paths that don't require cluster config
+        - name: DEPLOYMENT
+          value: "hobby"
+        - name: DATABASE_URL
+          value: {{ include "posthog.databaseUrl" . | quote }}
+        - name: REDIS_URL
+          value: {{ include "posthog.redisUrl" . | quote }}
+        - name: CLICKHOUSE_HOST
+          value: {{ include "posthog.clickhouseHost" . | quote }}
+        - name: CLICKHOUSE_DATABASE
+          value: "posthog"
+        - name: CLICKHOUSE_SECURE
+          value: "false"
+        - name: CLICKHOUSE_VERIFY
+          value: "false"
+        - name: CLICKHOUSE_APP_USER
+          value: "app"
+        - name: CLICKHOUSE_APP_PASSWORD
+          value: "apppass"
+        - name: CLICKHOUSE_API_USER
+          value: "api"
+        - name: CLICKHOUSE_API_PASSWORD
+          value: "apipass"
+        - name: CLICKHOUSE_HTTP_URL
+          value: {{ printf "http://%s:8123/" (include "posthog.clickhouseHost" .) | quote }}
+        - name: CLICKHOUSE_HTTP_TIMEOUT
+          value: {{ .Values.web.clickhouseHttpTimeout | default "300" | quote }}
+        # NOTE: CLICKHOUSE_REPLICATION, CLICKHOUSE_ENABLE_CLUSTER, CLICKHOUSE_CLUSTER_NAME
+        # are intentionally NOT set to match Docker Compose hobby deployment
+        - name: KAFKA_HOSTS
+          value: {{ include "posthog.kafkaHostsDirect" . | quote }}
+        - name: LIVESTREAM_HOST
+          value: {{ .Values.web.livestreamHost | quote }}
+        - name: OTEL_SERVICE_NAME
+          value: {{ .Values.web.otel.serviceName | quote }}
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: {{ .Values.web.otel.exporterOtlpEndpoint | quote }}
+        - name: OTEL_SDK_DISABLED
+          value: {{ .Values.web.otel.sdkDisabled | quote }}
+        # Temporal connection
+        {{- if .Values.temporal.enabled }}
+        - name: TEMPORAL_HOST
+          value: {{ printf "%s-temporal" (include "posthog.fullname" .) | quote }}
+        - name: TEMPORAL_PORT
+          value: "7233"
+        {{- end }}
+        # CDP API URL - connection to plugin server for CDP features
+        - name: CDP_API_URL
+          value: "http://{{ include "posthog.fullname" . }}-plugins:6738"
+        livenessProbe:
+          httpGet:
+            path: /_health
+            port: http
+          # Increased to allow time for ClickHouse migrations to complete
+          initialDelaySeconds: 600
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 6
+        readinessProbe:
+          httpGet:
+            path: /_health
+            port: http
+          initialDelaySeconds: 500
+          periodSeconds: 15
+          timeoutSeconds: 5
+          failureThreshold: 20
+        volumeMounts:
+        - name: compose
+          mountPath: /compose
+        resources:
+          {{- toYaml .Values.web.resources | nindent 10 }}
+      volumes:
+      - name: compose
+        configMap:
+          name: {{ include "posthog.fullname" . }}-compose
+          defaultMode: 0755
+      {{- with (default .Values.nodeSelector .Values.web.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.affinity .Values.web.affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.tolerations .Values.web.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "posthog.fullname" . }}-web
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: web
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8000
+    targetPort: http
+    protocol: TCP
+    name: http
+  selector:
+    {{- include "posthog.selectorLabels" . | nindent 4 }}
+    component: web
+{{- end }}

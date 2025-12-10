@@ -1,0 +1,91 @@
+{{- if .Values.temporal.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "posthog.fullname" . }}-temporal
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: temporal
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "posthog.selectorLabels" . | nindent 6 }}
+      component: temporal
+  template:
+    metadata:
+      labels:
+        {{- include "posthog.selectorLabels" . | nindent 8 }}
+        component: temporal
+    spec:
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+      {{- include "posthog.initContainer.postgresql" . | nindent 6 }}
+      {{- if eq .Values.temporal.enableES "true" }}
+      {{- include "posthog.initContainer.elasticsearch" . | nindent 6 }}
+      {{- end }}
+      containers:
+      - name: temporal
+        image: {{ include "posthog.imageRegistry" . }}{{ .Values.temporal.image }}
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        ports:
+        - name: frontend
+          containerPort: 7233
+          protocol: TCP
+        env:
+        - name: ENABLE_ES
+          value: {{ .Values.temporal.enableES | quote }}
+        - name: DB
+          value: "postgresql"
+        - name: DB_PORT
+          value: {{ if .Values.external.postgresql.enabled }}{{ .Values.external.postgresql.port | quote }}{{ else }}"5432"{{ end }}
+        - name: POSTGRES_USER
+          value: {{ if .Values.external.postgresql.enabled }}{{ .Values.external.postgresql.username | quote }}{{ else }}"posthog"{{ end }}
+        - name: POSTGRES_PWD
+          value: {{ if .Values.external.postgresql.enabled }}{{ .Values.external.postgresql.password | quote }}{{ else }}"posthog"{{ end }}
+        - name: POSTGRES_SEEDS
+          value: {{ if .Values.external.postgresql.enabled }}{{ .Values.external.postgresql.host | quote }}{{ else }}{{ include "posthog.fullname" . }}-postgresql{{ end }}
+        livenessProbe:
+          tcpSocket:
+            port: frontend
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          tcpSocket:
+            port: frontend
+          initialDelaySeconds: 10
+          periodSeconds: 5
+        resources:
+          {{- toYaml .Values.temporal.resources | nindent 10 }}
+      {{- with (default .Values.nodeSelector .Values.temporal.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.affinity .Values.temporal.affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.tolerations .Values.temporal.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "posthog.fullname" . }}-temporal
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: temporal
+spec:
+  type: {{ .Values.temporal.service.type }}
+  ports:
+  - port: {{ .Values.temporal.service.ports.frontend }}
+    targetPort: frontend
+    protocol: TCP
+    name: frontend
+  selector:
+    {{- include "posthog.selectorLabels" . | nindent 4 }}
+    component: temporal
+{{- end }}

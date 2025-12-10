@@ -1,0 +1,79 @@
+{{- if or .Values.kafka.enabled .Values.external.kafka.enabled }}
+{{- if .Values.kafka.createTopics }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "posthog.fullname" . }}-kafka-topics
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: kafka-topics
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "5"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  template:
+    metadata:
+      labels:
+        {{- include "posthog.selectorLabels" . | nindent 8 }}
+        component: kafka-topics
+    spec:
+      serviceAccountName: {{ include "posthog.serviceAccountName" . }}
+      restartPolicy: OnFailure
+      initContainers:
+      {{- include "posthog.initContainer.kafka" . | nindent 6 }}
+      containers:
+      - name: create-topics
+        image: docker.redpanda.com/redpandadata/redpanda:v25.1.9
+        command:
+        - sh
+        - -c
+        - |
+          set -e
+          KAFKA_HOSTS="{{ include "posthog.kafkaHostsDirect" . }}"
+          # Extract first host:port from comma-separated list
+          FIRST_HOST=$(echo $KAFKA_HOSTS | cut -d',' -f1)
+          HOST=$(echo $FIRST_HOST | cut -d':' -f1)
+          PORT=$(echo $FIRST_HOST | cut -d':' -f2)
+          if [ -z "$PORT" ]; then
+            PORT=9092
+          fi
+          
+          echo "Waiting for Kafka to be ready at $HOST:$PORT..."
+          until rpk cluster info --brokers $HOST:$PORT 2>/dev/null; do
+            echo "Waiting for Kafka..."
+            sleep 2
+          done
+          
+          echo "Creating Kafka topics..."
+          {{- range .Values.kafka.topics }}
+          TOPIC_NAME="{{ .name | trim }}"
+          echo "Creating topic: $TOPIC_NAME"
+          if rpk topic list --brokers $HOST:$PORT 2>/dev/null | grep -q "^${TOPIC_NAME}$"; then
+            echo "Topic $TOPIC_NAME already exists, skipping..."
+          else
+            rpk topic create "$TOPIC_NAME" \
+              --brokers $HOST:$PORT{{ if .partitions }} \
+              --partitions {{ .partitions }}{{ end }}{{ if .replicationFactor }} \
+              --replicas {{ .replicationFactor }}{{ end }} \
+              && echo "Topic $TOPIC_NAME created successfully" \
+              || echo "Warning: Failed to create topic $TOPIC_NAME"
+          fi
+          {{- end }}
+          
+          echo "Listing topics:"
+          rpk topic list --brokers $HOST:$PORT
+        env:
+        - name: KAFKA_HOSTS
+          value: {{ include "posthog.kafkaHostsDirect" . | quote }}
+      {{- with (default .Values.nodeSelector .Values.kafka.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.tolerations .Values.kafka.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
+{{- end }}

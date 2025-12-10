@@ -1,0 +1,80 @@
+{{- if .Values.temporalUI.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "posthog.fullname" . }}-temporal-ui
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: temporal-ui
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "posthog.selectorLabels" . | nindent 6 }}
+      component: temporal-ui
+  template:
+    metadata:
+      labels:
+        {{- include "posthog.selectorLabels" . | nindent 8 }}
+        component: temporal-ui
+    spec:
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+      {{- include "posthog.initContainer.temporal" . | nindent 6 }}
+      containers:
+      - name: temporal-ui
+        image: {{ include "posthog.imageRegistry" . }}{{ .Values.temporalUI.image }}
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        ports:
+        - name: http
+          containerPort: 8080
+          protocol: TCP
+        env:
+        - name: TEMPORAL_ADDRESS
+          value: "{{ include "posthog.fullname" . }}-temporal:7233"
+        livenessProbe:
+          httpGet:
+            path: /
+            port: http
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 5
+        resources:
+          {{- toYaml .Values.temporalUI.resources | nindent 10 }}
+      {{- with (default .Values.nodeSelector .Values.temporalUI.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.affinity .Values.temporalUI.affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.tolerations .Values.temporalUI.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "posthog.fullname" . }}-temporal-ui
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: temporal-ui
+spec:
+  type: {{ .Values.temporalUI.service.type }}
+  ports:
+  - port: {{ .Values.temporalUI.service.ports.http }}
+    targetPort: http
+    protocol: TCP
+    name: http
+  selector:
+    {{- include "posthog.selectorLabels" . | nindent 4 }}
+    component: temporal-ui
+{{- end }}

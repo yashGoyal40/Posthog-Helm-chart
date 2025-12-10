@@ -1,0 +1,172 @@
+{{- if .Values.zookeeper.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "posthog.fullname" . }}-zookeeper
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: zookeeper
+spec:
+  serviceName: {{ include "posthog.fullname" . }}-zookeeper
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "posthog.selectorLabels" . | nindent 6 }}
+      component: zookeeper
+  template:
+    metadata:
+      labels:
+        {{- include "posthog.selectorLabels" . | nindent 8 }}
+        component: zookeeper
+    spec:
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+      - name: zookeeper
+        image: {{ include "posthog.imageRegistry" . }}{{ .Values.zookeeper.image }}
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        ports:
+        - name: client
+          containerPort: 2181
+          protocol: TCP
+        - name: follower
+          containerPort: 2888
+          protocol: TCP
+        - name: election
+          containerPort: 3888
+          protocol: TCP
+        - name: admin
+          containerPort: 8080
+          protocol: TCP
+        env:
+        - name: ZOO_MY_ID
+          value: "1"
+        - name: ZOO_SERVERS
+          value: "server.1=0.0.0.0:2888:3888;2181"
+        volumeMounts:
+        - name: datalog
+          mountPath: /datalog
+        - name: data
+          mountPath: /data
+        - name: logs
+          mountPath: /logs
+        livenessProbe:
+          tcpSocket:
+            port: 2181
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 3
+        readinessProbe:
+          tcpSocket:
+            port: 2181
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        resources:
+          {{- toYaml .Values.zookeeper.resources | nindent 10 }}
+      volumes:
+      - name: datalog
+        persistentVolumeClaim:
+          claimName: {{ include "posthog.fullname" . }}-zookeeper-datalog
+      - name: data
+        persistentVolumeClaim:
+          claimName: {{ include "posthog.fullname" . }}-zookeeper-data
+      - name: logs
+        persistentVolumeClaim:
+          claimName: {{ include "posthog.fullname" . }}-zookeeper-logs
+      {{- with (default .Values.nodeSelector .Values.zookeeper.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.affinity .Values.zookeeper.affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.tolerations .Values.zookeeper.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "posthog.fullname" . }}-zookeeper-datalog
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: zookeeper
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.zookeeper.storageClass }}
+  storageClassName: {{ .Values.zookeeper.storageClass }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.zookeeper.datalogStorageSize }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "posthog.fullname" . }}-zookeeper-data
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: zookeeper
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.zookeeper.storageClass }}
+  storageClassName: {{ .Values.zookeeper.storageClass }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.zookeeper.dataStorageSize }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "posthog.fullname" . }}-zookeeper-logs
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: zookeeper
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.zookeeper.storageClass }}
+  storageClassName: {{ .Values.zookeeper.storageClass }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.zookeeper.logsStorageSize }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "posthog.fullname" . }}-zookeeper
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: zookeeper
+spec:
+  type: ClusterIP
+  ports:
+  - port: 2181
+    targetPort: client
+    protocol: TCP
+    name: client
+  - port: 2888
+    targetPort: follower
+    protocol: TCP
+    name: follower
+  - port: 3888
+    targetPort: election
+    protocol: TCP
+    name: election
+  - port: 8080
+    targetPort: admin
+    protocol: TCP
+    name: admin
+  selector:
+    {{- include "posthog.selectorLabels" . | nindent 4 }}
+    component: zookeeper
+{{- end }}

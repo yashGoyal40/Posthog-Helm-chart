@@ -1,0 +1,162 @@
+{{- if .Values.seaweedfs.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "posthog.fullname" . }}-seaweedfs
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: seaweedfs
+spec:
+  serviceName: {{ include "posthog.fullname" . }}-seaweedfs
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "posthog.selectorLabels" . | nindent 6 }}
+      component: seaweedfs
+  template:
+    metadata:
+      labels:
+        {{- include "posthog.selectorLabels" . | nindent 8 }}
+        component: seaweedfs
+      annotations:
+        helm.sh/revision: {{ .Release.Revision | quote }}
+    spec:
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+      - name: seaweedfs
+        image: {{ include "posthog.imageRegistry" . }}{{ .Values.seaweedfs.image }}
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        command:
+        - weed
+        - server
+        - -s3
+        - -dir=/data
+        - -s3.port=8333
+        - -filer.port=8888
+        - -master.port=9333
+        - -master.defaultReplication=000
+        - -volume.port=8080
+        lifecycle:
+          postStart:
+            exec:
+              command:
+              - /bin/sh
+              - -c
+              - |
+                sleep 10
+                for i in $(seq 1 60); do
+                  if echo "s3.configure" | weed shell -master=localhost:9333 >/dev/null 2>&1; then
+                    break
+                  fi
+                  sleep 1
+                done
+                echo "s3.configure -user anonymous -actions Read,Write,List,Tagging,Admin -apply" | weed shell -master=localhost:9333 2>&1 || true
+                echo "s3.configure -user any -access_key any -secret_key any -actions Read,Write,List,Tagging,Admin -apply" | weed shell -master=localhost:9333 2>&1 || true
+                BUCKET_NAME="{{ .Values.external.objectStorage.sessionRecording.bucket | default .Values.external.objectStorage.bucket }}"
+                echo "s3.bucket.create -name $BUCKET_NAME" | weed shell -master=localhost:9333 2>&1 || true
+        ports:
+        - name: s3
+          containerPort: 8333
+          protocol: TCP
+        - name: filer
+          containerPort: 8888
+          protocol: TCP
+        - name: master
+          containerPort: 9333
+          protocol: TCP
+        - name: master-grpc
+          containerPort: 19333
+          protocol: TCP
+        - name: volume
+          containerPort: 8080
+          protocol: TCP
+        volumeMounts:
+        - name: data
+          mountPath: /data
+        livenessProbe:
+          httpGet:
+            path: /cluster/healthz
+            port: master
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /cluster/healthz
+            port: master
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+        resources:
+          {{- toYaml .Values.seaweedfs.resources | nindent 10 }}
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: {{ include "posthog.fullname" . }}-seaweedfs-data
+      {{- with (default .Values.nodeSelector .Values.seaweedfs.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.affinity .Values.seaweedfs.affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.tolerations .Values.seaweedfs.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "posthog.fullname" . }}-seaweedfs-data
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: seaweedfs
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.seaweedfs.storageClass }}
+  storageClassName: {{ .Values.seaweedfs.storageClass }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.seaweedfs.storageSize }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "posthog.fullname" . }}-seaweedfs
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: seaweedfs
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8333
+    targetPort: s3
+    protocol: TCP
+    name: s3
+  - port: 8888
+    targetPort: filer
+    protocol: TCP
+    name: filer
+  - port: 9333
+    targetPort: master
+    protocol: TCP
+    name: master
+  - port: 19333
+    targetPort: master-grpc
+    protocol: TCP
+    name: master-grpc
+  - port: 8080
+    targetPort: volume
+    protocol: TCP
+    name: volume
+  selector:
+    {{- include "posthog.selectorLabels" . | nindent 4 }}
+    component: seaweedfs
+{{- end }}

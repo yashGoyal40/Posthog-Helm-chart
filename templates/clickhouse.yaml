@@ -1,0 +1,537 @@
+{{- if .Values.clickhouse.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "posthog.fullname" . }}-clickhouse-config
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: clickhouse
+data:
+  default.xml: |
+    <clickhouse>
+        <tcp_port>9000</tcp_port>
+
+        <!-- 
+          interserver_http_host must match the hostname used in cluster config
+          for is_local detection to work properly in Kubernetes
+        -->
+        <interserver_http_host>${CLICKHOUSE_INTERSERVER_HOST}</interserver_http_host>
+        <interserver_http_port>9009</interserver_http_port>
+
+        <!-- User-defined executable functions (UDFs) for funnel analytics -->
+        <!-- Loads any XML file ending with _function.xml from /etc/clickhouse-server/ -->
+        <user_defined_executable_functions_config>*_function.xml</user_defined_executable_functions_config>
+
+        <!-- Enable crash_log for migration 0159_crash_log_metrics -->
+        <crash_log>
+            <database>system</database>
+            <table>crash_log</table>
+            <partition_by />
+            <flush_interval_milliseconds>1000</flush_interval_milliseconds>
+            <max_size_rows>1024</max_size_rows>
+            <reserved_size_rows>1024</reserved_size_rows>
+            <buffer_size_rows_flush_threshold>512</buffer_size_rows_flush_threshold>
+            <flush_on_crash>true</flush_on_crash>
+        </crash_log>
+
+        {{- if .Values.zookeeper.enabled }}
+        <!-- Zookeeper configuration for replicated tables -->
+        <zookeeper>
+            <node>
+                <host>{{ include "posthog.fullname" . }}-zookeeper</host>
+                <port>2181</port>
+            </node>
+        </zookeeper>
+        {{- end }}
+
+        <!-- 
+          Cluster configuration for ClickHouse.
+          Using full DNS name: <pod-name>.<headless-service-name>
+          is_local detection works via IP comparison (DNS resolves to pod IP)
+        -->
+        <remote_servers>
+            <posthog>
+                <shard>
+                    {{- $replicas := int (.Values.clickhouse.replicas | default 2) }}
+                    {{- $serviceName := printf "%s-clickhouse" (include "posthog.fullname" $) }}
+                    {{- range $i := until $replicas }}
+                    <replica>
+                        <host>{{ $serviceName }}-{{ $i }}.{{ $serviceName }}</host>
+                        <port>9000</port>
+                    </replica>
+                    {{- end }}
+                </shard>
+            </posthog>
+            <posthog_single_shard>
+                <shard>
+                    {{- $replicas := int (.Values.clickhouse.replicas | default 2) }}
+                    {{- $serviceName := printf "%s-clickhouse" (include "posthog.fullname" $) }}
+                    {{- range $i := until $replicas }}
+                    <replica>
+                        <host>{{ $serviceName }}-{{ $i }}.{{ $serviceName }}</host>
+                        <port>9000</port>
+                    </replica>
+                    {{- end }}
+                </shard>
+            </posthog_single_shard>
+            <posthog_migrations>
+                <shard>
+                    {{- $replicas := int (.Values.clickhouse.replicas | default 2) }}
+                    {{- $serviceName := printf "%s-clickhouse" (include "posthog.fullname" $) }}
+                    {{- range $i := until $replicas }}
+                    <replica>
+                        <host>{{ $serviceName }}-{{ $i }}.{{ $serviceName }}</host>
+                        <port>9000</port>
+                    </replica>
+                    {{- end }}
+                </shard>
+            </posthog_migrations>
+            <posthog_batch_exports>
+                <shard>
+                    {{- $replicas := int (.Values.clickhouse.replicas | default 2) }}
+                    {{- $serviceName := printf "%s-clickhouse" (include "posthog.fullname" $) }}
+                    {{- range $i := until $replicas }}
+                    <replica>
+                        <host>{{ $serviceName }}-{{ $i }}.{{ $serviceName }}</host>
+                        <port>9000</port>
+                    </replica>
+                    {{- end }}
+                </shard>
+            </posthog_batch_exports>
+        </remote_servers>
+
+        <named_collections>
+            <msk_cluster>
+                <kafka_broker_list from_env="KAFKA_HOSTS"/>
+            </msk_cluster>
+        </named_collections>
+
+        <macros>
+            <shard>01</shard>
+            <replica>${CLICKHOUSE_REPLICA}</replica>
+            <hostClusterType>online</hostClusterType>
+            <hostClusterRole>data</hostClusterRole>
+        </macros>
+    </clickhouse>
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "posthog.fullname" . }}-clickhouse-udf
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: clickhouse
+data:
+  user_defined_function.xml: |
+    <functions>
+        <function>
+            <type>executable_pool</type>
+            <name>aggregate_funnel</name>
+            <return_type>Array(Tuple(Int8, Nullable(String), Array(Float64), Array(Array(UUID)), UInt32))</return_type>
+            <return_name>result</return_name>
+            <argument><type>UInt8</type><name>num_steps</name></argument>
+            <argument><type>UInt64</type><name>conversion_window_limit</name></argument>
+            <argument><type>String</type><name>breakdown_attribution_type</name></argument>
+            <argument><type>String</type><name>funnel_order_type</name></argument>
+            <argument><type>Array(Nullable(String))</type><name>prop_vals</name></argument>
+            <argument><type>Array(Int8)</type><name>optional_steps</name></argument>
+            <argument><type>Array(Tuple(Nullable(Float64), UUID, Nullable(String), Array(Int8)))</type><name>value</name></argument>
+            <format>JSONEachRow</format>
+            <command>aggregate_funnel steps</command>
+            <lifetime>600</lifetime>
+        </function>
+        <function>
+            <type>executable_pool</type>
+            <name>aggregate_funnel_cohort</name>
+            <return_type>Array(Tuple(Int8, UInt64, Array(Float64), Array(Array(UUID)), UInt32))</return_type>
+            <return_name>result</return_name>
+            <argument><type>UInt8</type><name>num_steps</name></argument>
+            <argument><type>UInt64</type><name>conversion_window_limit</name></argument>
+            <argument><type>String</type><name>breakdown_attribution_type</name></argument>
+            <argument><type>String</type><name>funnel_order_type</name></argument>
+            <argument><type>Array(UInt64)</type><name>prop_vals</name></argument>
+            <argument><type>Array(Int8)</type><name>optional_steps</name></argument>
+            <argument><type>Array(Tuple(Nullable(Float64), UUID, UInt64, Array(Int8)))</type><name>value</name></argument>
+            <format>JSONEachRow</format>
+            <command>aggregate_funnel steps</command>
+            <lifetime>600</lifetime>
+        </function>
+        <function>
+            <type>executable_pool</type>
+            <name>aggregate_funnel_array</name>
+            <return_type>Array(Tuple(Int8, Array(String), Array(Float64), Array(Array(UUID)), UInt32))</return_type>
+            <return_name>result</return_name>
+            <argument><type>UInt8</type><name>num_steps</name></argument>
+            <argument><type>UInt64</type><name>conversion_window_limit</name></argument>
+            <argument><type>String</type><name>breakdown_attribution_type</name></argument>
+            <argument><type>String</type><name>funnel_order_type</name></argument>
+            <argument><type>Array(Array(String))</type><name>prop_vals</name></argument>
+            <argument><type>Array(Int8)</type><name>optional_steps</name></argument>
+            <argument><type>Array(Tuple(Nullable(Float64), UUID, Array(String), Array(Int8)))</type><name>value</name></argument>
+            <format>JSONEachRow</format>
+            <command>aggregate_funnel steps</command>
+            <lifetime>600</lifetime>
+        </function>
+        <function>
+            <type>executable_pool</type>
+            <name>aggregate_funnel_test</name>
+            <return_type>String</return_type>
+            <return_name>result</return_name>
+            <argument><type>UInt8</type><name>num_steps</name></argument>
+            <argument><type>UInt64</type><name>conversion_window_limit</name></argument>
+            <argument><type>String</type><name>breakdown_attribution_type</name></argument>
+            <argument><type>String</type><name>funnel_order_type</name></argument>
+            <argument><type>Array(Array(String))</type><name>prop_vals</name></argument>
+            <argument><type>Array(Int8)</type><name>optional_steps</name></argument>
+            <argument><type>Array(Tuple(Nullable(Float64), UUID, Nullable(String), Array(Int8)))</type><name>value</name></argument>
+            <format>JSONEachRow</format>
+            <command>aggregate_funnel_test.py</command>
+            <lifetime>600</lifetime>
+        </function>
+        <function>
+            <type>executable_pool</type>
+            <name>aggregate_funnel_trends</name>
+            <return_type>Array(Tuple(UInt64, Int8, Nullable(String), UUID))</return_type>
+            <return_name>result</return_name>
+            <argument><type>UInt8</type><name>from_step</name></argument>
+            <argument><type>UInt8</type><name>to_step</name></argument>
+            <argument><type>UInt8</type><name>num_steps</name></argument>
+            <argument><type>UInt64</type><name>conversion_window_limit</name></argument>
+            <argument><type>String</type><name>breakdown_attribution_type</name></argument>
+            <argument><type>String</type><name>funnel_order_type</name></argument>
+            <argument><type>Array(Nullable(String))</type><name>prop_vals</name></argument>
+            <argument><type>Array(Tuple(Nullable(Float64), UInt64, UUID, Nullable(String), Array(Int8)))</type><name>value</name></argument>
+            <format>JSONEachRow</format>
+            <command>aggregate_funnel trends</command>
+            <lifetime>600</lifetime>
+        </function>
+        <function>
+            <type>executable_pool</type>
+            <name>aggregate_funnel_array_trends</name>
+            <return_type>Array(Tuple(UInt64, Int8, Array(String), UUID))</return_type>
+            <return_name>result</return_name>
+            <argument><type>UInt8</type><name>from_step</name></argument>
+            <argument><type>UInt8</type><name>to_step</name></argument>
+            <argument><type>UInt8</type><name>num_steps</name></argument>
+            <argument><type>UInt64</type><name>conversion_window_limit</name></argument>
+            <argument><type>String</type><name>breakdown_attribution_type</name></argument>
+            <argument><type>String</type><name>funnel_order_type</name></argument>
+            <argument><type>Array(Array(String))</type><name>prop_vals</name></argument>
+            <argument><type>Array(Tuple(Nullable(Float64), UInt64, UUID, Array(String), Array(Int8)))</type><name>value</name></argument>
+            <format>JSONEachRow</format>
+            <command>aggregate_funnel trends</command>
+            <lifetime>600</lifetime>
+        </function>
+        <function>
+            <type>executable_pool</type>
+            <name>aggregate_funnel_cohort_trends</name>
+            <return_type>Array(Tuple(UInt64, Int8, UInt64, UUID))</return_type>
+            <return_name>result</return_name>
+            <argument><type>UInt8</type><name>from_step</name></argument>
+            <argument><type>UInt8</type><name>to_step</name></argument>
+            <argument><type>UInt8</type><name>num_steps</name></argument>
+            <argument><type>UInt64</type><name>conversion_window_limit</name></argument>
+            <argument><type>String</type><name>breakdown_attribution_type</name></argument>
+            <argument><type>String</type><name>funnel_order_type</name></argument>
+            <argument><type>Array(UInt64)</type><name>prop_vals</name></argument>
+            <argument><type>Array(Tuple(Nullable(Float64), UInt64, UUID, UInt64, Array(Int8)))</type><name>value</name></argument>
+            <format>JSONEachRow</format>
+            <command>aggregate_funnel trends</command>
+            <lifetime>600</lifetime>
+        </function>
+        <function>
+            <type>executable_pool</type>
+            <name>aggregate_funnel_array_trends_test</name>
+            <return_type>String</return_type>
+            <return_name>result</return_name>
+            <argument><type>UInt8</type><name>from_step</name></argument>
+            <argument><type>UInt8</type><name>to_step</name></argument>
+            <argument><type>UInt8</type><name>num_steps</name></argument>
+            <argument><type>UInt64</type><name>conversion_window_limit</name></argument>
+            <argument><type>String</type><name>breakdown_attribution_type</name></argument>
+            <argument><type>String</type><name>funnel_order_type</name></argument>
+            <argument><type>Array(Array(String))</type><name>prop_vals</name></argument>
+            <argument><type>Array(Tuple(Nullable(Float64), UInt64, UUID, Array(String), Array(Int8)))</type><name>value</name></argument>
+            <format>JSONEachRow</format>
+            <command>aggregate_funnel_array_trends_test.py</command>
+            <lifetime>600</lifetime>
+        </function>
+    </functions>
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "posthog.fullname" . }}-clickhouse-users
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: clickhouse
+data:
+  users.xml: |
+    <?xml version="1.0"?>
+    <yandex>
+        <!-- Profiles of settings. -->
+        <profiles>
+            <default>
+                <max_memory_usage>10000000000</max_memory_usage>
+                <enable_analyzer>0</enable_analyzer>
+                <load_balancing>random</load_balancing>
+                <allow_nondeterministic_mutations>1</allow_nondeterministic_mutations>
+            </default>
+            <readonly>
+                <readonly>1</readonly>
+            </readonly>
+            <api>
+                <profile>default</profile>
+            </api>
+            <app>
+                <profile>default</profile>
+            </app>
+        </profiles>
+        <!-- Users and ACL. -->
+        <users>
+            <default>
+                <password></password>
+                <networks>
+                    <ip>::/0</ip>
+                </networks>
+                <profile>default</profile>
+                <quota>default</quota>
+                <access_management>1</access_management>
+                <named_collection_control>1</named_collection_control>
+                <show_named_collections>1</show_named_collections>
+                <show_named_collections_secrets>1</show_named_collections_secrets>
+            </default>
+            <api>
+                <password>apipass</password>
+                <networks>
+                    <ip>::/0</ip>
+                </networks>
+                <profile>api</profile>
+                <quota>default</quota>
+            </api>
+            <app>
+                <password>apppass</password>
+                <networks>
+                    <ip>::/0</ip>
+                </networks>
+                <profile>app</profile>
+                <quota>default</quota>
+            </app>
+        </users>
+        <!-- Quotas. -->
+        <quotas>
+            <default>
+                <interval>
+                    <duration>3600</duration>
+                    <queries>0</queries>
+                    <errors>0</errors>
+                    <result_rows>0</result_rows>
+                    <read_rows>0</read_rows>
+                    <execution_time>0</execution_time>
+                </interval>
+            </default>
+        </quotas>
+    </yandex>
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "posthog.fullname" . }}-clickhouse
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: clickhouse
+spec:
+  serviceName: {{ include "posthog.fullname" . }}-clickhouse
+  replicas: {{ int (.Values.clickhouse.replicas | default 2) }}
+  selector:
+    matchLabels:
+      {{- include "posthog.selectorLabels" . | nindent 6 }}
+      component: clickhouse
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      {{- if .Values.clickhouse.storageClass }}
+      storageClassName: {{ .Values.clickhouse.storageClass }}
+      {{- end }}
+      resources:
+        requests:
+          storage: {{ .Values.clickhouse.storageSize }}
+  template:
+    metadata:
+      labels:
+        {{- include "posthog.selectorLabels" . | nindent 8 }}
+        component: clickhouse
+    spec:
+      # subdomain must match the headless service name for DNS resolution
+      # This creates DNS entries: <pod-name>.<subdomain>.<namespace>.svc.cluster.local
+      subdomain: {{ include "posthog.fullname" . }}-clickhouse
+      # hostAliases makes cluster hostnames resolve to localhost for is_local detection
+      # ClickHouse's is_local check compares cluster hostname's resolved IP with local IPs
+      hostAliases:
+      {{- $replicas := int (.Values.clickhouse.replicas | default 2) }}
+      {{- $serviceName := printf "%s-clickhouse" (include "posthog.fullname" .) }}
+      {{- range $i := until $replicas }}
+      - ip: "127.0.0.1"
+        hostnames:
+        - "{{ $serviceName }}-{{ $i }}.{{ $serviceName }}"
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+      {{- if .Values.zookeeper.enabled }}
+      {{- include "posthog.initContainer.zookeeper" . | nindent 6 }}
+      {{- end }}
+      # Copy UDF scripts (aggregate_funnel, etc.) from PostHog image to shared volume
+      - name: copy-udf-scripts
+        image: {{ include "posthog.imageRegistry" . }}{{ .Values.web.image }}
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        command:
+        - sh
+        - -c
+        - |
+          echo "Copying UDF scripts from PostHog image..."
+          cp -rv /code/posthog/user_scripts/* /user-scripts/
+          ls -la /user-scripts/
+          echo "UDF scripts copy complete!"
+        volumeMounts:
+        - name: user-scripts
+          mountPath: /user-scripts
+      - name: clickhouse-config-init
+        image: busybox:1.36
+        env:
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.name
+        - name: SERVICE_NAME
+          value: "{{ include "posthog.fullname" . }}-clickhouse"
+        command:
+        - sh
+        - -c
+        - |
+          # Build full DNS hostname: <pod-name>.<headless-service-name>
+          FULL_HOST="${POD_NAME}.${SERVICE_NAME}"
+          echo "Setting CLICKHOUSE_REPLICA to: $POD_NAME"
+          echo "Setting CLICKHOUSE_INTERSERVER_HOST to: $FULL_HOST"
+          sed -e "s/\${CLICKHOUSE_REPLICA}/${POD_NAME}/g" \
+              -e "s/\${CLICKHOUSE_INTERSERVER_HOST}/${FULL_HOST}/g" \
+              /config-source/default.xml > /config-dest/default.xml
+        volumeMounts:
+        - name: clickhouse-config
+          mountPath: /config-source
+          readOnly: true
+        - name: clickhouse-config-processed
+          mountPath: /config-dest
+      containers:
+      - name: clickhouse
+        image: {{ include "posthog.imageRegistry" . }}{{ .Values.clickhouse.image }}
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        env:
+        - name: CLICKHOUSE_SKIP_USER_SETUP
+          value: "1"
+        {{- if or .Values.kafka.enabled .Values.external.kafka.enabled }}
+        - name: KAFKA_HOSTS
+          value: {{ include "posthog.kafkaHostsDirect" . | quote }}
+        {{- end }}
+        ports:
+        - name: http
+          containerPort: 8123
+          protocol: TCP
+        - name: native
+          containerPort: 9000
+          protocol: TCP
+        - name: interserver
+          containerPort: 9009
+          protocol: TCP
+        volumeMounts:
+        - name: data
+          mountPath: /var/lib/clickhouse
+        - name: clickhouse-users
+          mountPath: /etc/clickhouse-server/users.xml
+          subPath: users.xml
+          readOnly: true
+        - name: clickhouse-config-processed
+          mountPath: /etc/clickhouse-server/config.d/default.xml
+          subPath: default.xml
+          readOnly: true
+        # Mount UDF scripts (aggregate_funnel binaries) from PostHog
+        - name: user-scripts
+          mountPath: /var/lib/clickhouse/user_scripts
+          readOnly: true
+        # Mount UDF XML configuration for ClickHouse to load the non-versioned functions
+        - name: clickhouse-udf
+          mountPath: /etc/clickhouse-server/user_defined_function.xml
+          subPath: user_defined_function.xml
+          readOnly: true
+        livenessProbe:
+          tcpSocket:
+            port: 9000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          tcpSocket:
+            port: 9000
+          initialDelaySeconds: 10
+          periodSeconds: 5
+        resources:
+          {{- toYaml .Values.clickhouse.resources | nindent 10 }}
+      volumes:
+      - name: clickhouse-users
+        configMap:
+          name: {{ include "posthog.fullname" . }}-clickhouse-users
+      - name: clickhouse-config
+        configMap:
+          name: {{ include "posthog.fullname" . }}-clickhouse-config
+      - name: clickhouse-config-processed
+        emptyDir: {}
+      # Shared volume for UDF scripts (aggregate_funnel binaries copied from PostHog image)
+      - name: user-scripts
+        emptyDir: {}
+      # UDF XML configuration for non-versioned funnel functions
+      - name: clickhouse-udf
+        configMap:
+          name: {{ include "posthog.fullname" . }}-clickhouse-udf
+      {{- with (default .Values.nodeSelector .Values.clickhouse.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.affinity .Values.clickhouse.affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.tolerations .Values.clickhouse.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "posthog.fullname" . }}-clickhouse
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: clickhouse
+spec:
+  type: ClusterIP
+  clusterIP: None
+  ports:
+  - port: 8123
+    targetPort: http
+    protocol: TCP
+    name: http
+  - port: 9000
+    targetPort: native
+    protocol: TCP
+    name: native
+  - port: 9009
+    targetPort: interserver
+    protocol: TCP
+    name: interserver
+  selector:
+    {{- include "posthog.selectorLabels" . | nindent 4 }}
+    component: clickhouse
+{{- end }}

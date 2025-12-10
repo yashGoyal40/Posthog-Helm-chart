@@ -1,0 +1,175 @@
+{{- if .Values.plugins.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "posthog.fullname" . }}-plugins
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: plugins
+spec:
+  replicas: {{ .Values.plugins.replicas }}
+  selector:
+    matchLabels:
+      {{- include "posthog.selectorLabels" . | nindent 6 }}
+      component: plugins
+  template:
+    metadata:
+      labels:
+        {{- include "posthog.selectorLabels" . | nindent 8 }}
+        component: plugins
+    spec:
+      serviceAccountName: {{ include "posthog.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+      {{- include "posthog.initContainer.postgresql" . | nindent 6 }}
+      {{- include "posthog.initContainer.redis" . | nindent 6 }}
+      {{- include "posthog.initContainer.redis7" . | nindent 6 }}
+      {{- include "posthog.initContainer.clickhouse" . | nindent 6 }}
+      {{- include "posthog.initContainer.kafka" . | nindent 6 }}
+      {{- include "posthog.initContainer.kafkaTopics" . | nindent 6 }}
+      {{- include "posthog.initContainer.waitForWeb" . | nindent 6 }}
+      {{- if .Values.plugins.downloadMmdb }}
+      - name: download-mmdb
+        image: debian:bookworm-slim
+        command:
+        - sh
+        - -c
+        - |
+          apt-get update && apt-get install -y --no-install-recommends curl ca-certificates brotli
+          MMDB_PATH=/share/GeoLite2-City.mmdb
+          MMDB_DIR=$(dirname "$MMDB_PATH")
+          mkdir -p "$MMDB_DIR"
+          echo "Downloading MaxMind GeoLite2 City database..."
+          curl -L 'https://mmdbcdn.posthog.net/' --http1.1 | brotli --decompress --output="$MMDB_PATH" || echo "Warning: Failed to download MaxMind database. You may need to provide your own."
+          if [ -f "$MMDB_PATH" ]; then
+            echo "MaxMind database downloaded successfully to $MMDB_PATH"
+            ls -lh "$MMDB_PATH"
+            echo '{"date": "'"$(date +%Y-%m-%d)"'"}' > /share/GeoLite2-City.json
+            chmod 644 "$MMDB_PATH"
+            chmod 644 /share/GeoLite2-City.json
+          fi
+        volumeMounts:
+        - name: mmdb-share
+          mountPath: /share
+      {{- end }}
+      containers:
+      - name: plugins
+        image: {{ include "posthog.imageRegistry" . }}{{ .Values.plugins.image }}
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        command: ["./bin/plugin-server", "--no-restart-loop"]
+        ports:
+        - name: http
+          containerPort: 6738
+          protocol: TCP
+        env:
+        {{- include "posthog.commonEnv" . | nindent 8 }}
+        - name: DATABASE_URL
+          value: {{ include "posthog.databaseUrl" . | quote }}
+        - name: REDIS_URL
+          value: {{ include "posthog.redisUrl" . | quote }}
+        - name: CDP_REDIS_HOST
+          value: {{ printf "%s-%s" (include "posthog.fullname" .) (.Values.plugins.cdpRedis.host | default "redis7") | quote }}
+        - name: CDP_REDIS_PORT
+          value: {{ .Values.plugins.cdpRedis.port | default "6379" | quote }}
+        - name: LOGS_REDIS_HOST
+          value: {{ printf "%s-%s" (include "posthog.fullname" .) (.Values.plugins.logsRedis.host | default "redis7") | quote }}
+        - name: LOGS_REDIS_PORT
+          value: {{ .Values.plugins.logsRedis.port | default "6379" | quote }}
+        - name: LOGS_REDIS_TLS
+          value: {{ .Values.plugins.logsRedis.tls | default "false" | quote }}
+        - name: COOKIELESS_REDIS_HOST
+          value: {{ printf "%s-%s" (include "posthog.fullname" .) "redis7" | quote }}
+        - name: COOKIELESS_REDIS_PORT
+          value: "6379"
+        - name: CYCLOTRON_DATABASE_URL
+          value: {{ include "posthog.databaseUrl" . | quote }}
+        - name: PERSONS_DATABASE_URL
+          value: {{ include "posthog.databaseUrl" . | quote }}
+        - name: BEHAVIORAL_COHORTS_DATABASE_URL
+          value: {{ include "posthog.databaseUrl" . | quote }}
+        - name: CLICKHOUSE_HOST
+          value: {{ include "posthog.clickhouseHost" . | quote }}
+        - name: CLICKHOUSE_DATABASE
+          value: "posthog"
+        - name: CLICKHOUSE_PORT
+          value: "9000"
+        - name: CLICKHOUSE_SECURE
+          value: "false"
+        - name: CLICKHOUSE_VERIFY
+          value: "false"
+        - name: CLICKHOUSE_APP_USER
+          value: "app"
+        - name: CLICKHOUSE_APP_PASSWORD
+          value: "apppass"
+        - name: CLICKHOUSE_API_USER
+          value: "api"
+        - name: CLICKHOUSE_API_PASSWORD
+          value: "apipass"
+        - name: KAFKA_HOSTS
+          value: {{ include "posthog.kafkaHosts" . | quote }}
+        - name: KAFKA_PRODUCER_METADATA_BROKER_LIST
+          value: {{ include "posthog.kafkaHosts" . | quote }}
+        - name: KAFKA_CONSUMER_METADATA_BROKER_LIST
+          value: {{ include "posthog.kafkaHosts" . | quote }}
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: ""
+        - name: SESSION_RECORDING_V2_S3_UPLOAD_TIMEOUT_MS
+          value: {{ .Values.plugins.sessionRecordingS3UploadTimeoutMs | default "300000" | quote }}
+        {{- if .Values.plugins.awsSdkHttpTimeout }}
+        - name: AWS_SDK_HTTP_TIMEOUT
+          value: {{ .Values.plugins.awsSdkHttpTimeout | quote }}
+        {{- end }}
+        {{- if .Values.plugins.awsSdkConnectTimeout }}
+        - name: AWS_SDK_CONNECT_TIMEOUT
+          value: {{ .Values.plugins.awsSdkConnectTimeout | quote }}
+        {{- end }}
+        volumeMounts:
+        {{- if .Values.plugins.downloadMmdb }}
+        - name: mmdb-share
+          mountPath: /share
+        {{- end }}
+        resources:
+          {{- toYaml .Values.plugins.resources | nindent 10 }}
+      volumes:
+      {{- if .Values.plugins.downloadMmdb }}
+      - name: mmdb-share
+        {{- if .Values.plugins.mmdbVolume }}
+        persistentVolumeClaim:
+          claimName: {{ .Values.plugins.mmdbVolume.claimName }}
+        {{- else }}
+        emptyDir: {}
+        {{- end }}
+      {{- end }}
+      {{- include "posthog.sidecar.kafkaPortForward" . | nindent 6 }}
+      {{- with (default .Values.nodeSelector .Values.plugins.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.affinity .Values.plugins.affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.tolerations .Values.plugins.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "posthog.fullname" . }}-plugins
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: plugins
+spec:
+  type: ClusterIP
+  ports:
+  - port: 6738
+    targetPort: http
+    protocol: TCP
+    name: http
+  selector:
+    {{- include "posthog.selectorLabels" . | nindent 4 }}
+    component: plugins
+{{- end }}

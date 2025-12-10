@@ -1,0 +1,705 @@
+# Default values for posthog
+# This is a YAML-formatted file.
+nameOverride: ""
+fullnameOverride: ""
+
+global:
+  siteUrl: "https://posthog.example.com"
+  secretKey: "" # Will be auto-generated if not provided
+  encryptionSaltKeys: "" # Will be auto-generated if not provided
+  
+  # CSRF trusted origins - domains allowed to send events to PostHog
+  # Required for Django 4.0+ cross-origin POST requests
+  # Note: Wildcards like https://*.domain.com only match subdomains, not root domain
+  csrfTrustedOrigins: []
+  
+  # Image registry settings
+  imageRegistry: ""
+  imagePullPolicy: IfNotPresent
+
+# AI Configuration
+# Configure AI features in PostHog UI (HogQL AI, session recording AI, etc.)
+ai:
+  # AI Copilot (Dashboard AI) configuration
+  # Enable AI Copilot in the PostHog dashboard UI
+  copilotEnabled: "true" # Set to "true" to enable AI Copilot features
+  # Default AI provider for AI Copilot (openai, azure, anthropic, openrouter)
+  defaultProvider: "openai" # e.g., "openai", "azure", "anthropic", "openrouter"
+  
+  # OpenAI configuration
+  openai:
+    # OpenAI API key - required for OpenAI AI features
+    # Can be set directly or via secret reference
+    apiKey: "" # e.g., "sk-..."
+    # Or use secret reference (recommended for production)
+    # secret:
+    #   name: "posthog-ai-secrets"
+    #   key: "openai-api-key"
+    # Optional: Custom OpenAI base URL (defaults to https://api.openai.com/v1)
+    baseUrl: "https://api.openai.com/v1" # e.g., "https://api.openai.com/v1" or custom endpoint
+    # Optional: OpenAI model name for AI Copilot (defaults to gpt-4.1 if not set)
+    modelName: "gpt-4o-mini" # e.g., "gpt-4.1", "gpt-4o", "gpt-4o-mini", "gpt-3.5-turbo"
+    # Optional: OpenAI embedding model for verified answers (defaults to text-embedding-3-small if not set)
+    embeddingModel: "text-embedding-3-small" # e.g., "text-embedding-3-small", "text-embedding-3-large"
+  
+  # Google Gemini configuration
+  gemini:
+    # Gemini API key - required for Gemini AI features
+    # Can be set directly or via secret reference
+    apiKey: "" # e.g., "AIza..."
+    # Or use secret reference (recommended for production)
+    # secret:
+    #   name: "posthog-ai-secrets"
+    #   key: "gemini-api-key"
+  
+  # Anthropic (Claude) configuration
+  # NOTE: The temporal-django-worker-ai (max-ai-task-queue) is hardcoded to use Anthropic
+  # If you're getting authentication errors, you need to provide an Anthropic API key here
+  # Get your API key from: https://console.anthropic.com/
+  anthropic:
+    # Anthropic API key - REQUIRED for temporal AI worker (max-ai-task-queue)
+    # The AI worker is hardcoded to use Anthropic, even if defaultProvider is set to "openai"
+    # Can be set directly or via secret reference
+    apiKey: "" # e.g., "sk-ant-..." - REQUIRED for AI worker to function
+    # Or use secret reference (recommended for production)
+    # secret:
+    #   name: "posthog-ai-secrets"
+    #   key: "anthropic-api-key"
+    # Anthropic API base URL - use just the domain, NOT the full path
+    # The LangChain library automatically appends /v1/messages
+    baseUrl: "https://api.anthropic.com" # Correct: just the domain. Do NOT include /v1/messages
+    # NOTE: Model is hardcoded in PostHog source code to "claude-sonnet-4-5"
+    # This setting is for reference only and doesn't affect the AI worker
+    # Cheaper alternatives (if you modify PostHog code): "claude-haiku-4-5" (cheapest), "claude-3-5-haiku-20241022"
+    modelName: "claude-sonnet-4-5" # Hardcoded in code - cannot be changed via config
+
+# External Services Configuration
+external:
+  # External PostgreSQL
+  postgresql:
+    enabled: false
+    host: ""
+    port: 5432
+    database: "posthog"
+    username: "posthog"
+    password: "" # Use secret if needed
+    # Or use connection string directly
+    connectionString: "" # e.g., "postgres://user:pass@host:5432/dbname"
+  
+  # External Kafka
+  kafka:
+    enabled: false
+    hosts: "" # Comma-separated list, e.g., "kafka1:9092,kafka2:9092"
+    # Or use KAFKA_HOSTS environment variable format
+  
+  # External Object Storage (S3)
+  objectStorage:
+    enabled: false
+    type: "s3"
+    endpoint: "" # S3 endpoint (leave empty for AWS S3, or specify custom endpoint)
+    bucket: ""
+    # Optional: path prefix for object storage (e.g., "objects/")
+    pathPrefix: ""
+    # S3 access credentials
+    # Option 1: Provide access key and secret key directly (will be stored in secret)
+    accessKeyId: "" # S3 access key ID
+    secretAccessKey: "" # S3 secret access key
+    # Option 2: Reference existing Kubernetes secret
+    # hmacSecret:
+    #   name: "s3-credentials-secret"
+    #   accessKeyIdKey: "access-key-id"
+    #   secretAccessKeyKey: "secret-access-key"
+    region: "" # S3 region (required for signature calculation)
+    # Session recording storage
+    sessionRecording:
+      endpoint: "" # Use same endpoint as objectStorage if not specified
+      bucket: "" # Use same bucket as objectStorage
+      # Optional: path prefix for session recordings (e.g., "recordings/")
+      pathPrefix: ""
+      accessKeyId: ""
+      secretAccessKey: ""
+
+# PostgreSQL Database (disabled if external.postgresql.enabled is true)
+postgresql:
+  enabled: true
+  image: postgres:15.12-alpine
+  storageClass: ""
+  storageSize: 20Gi
+  resources:
+    requests:
+      memory: "512Mi"
+      cpu: "250m"
+    limits:
+      memory: "1Gi"
+      cpu: "500m"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Redis 6.2
+redis:
+  enabled: true
+  image: redis:6.2.7-alpine
+  storageClass: ""
+  storageSize: 10Gi
+  resources:
+    requests:
+      memory: "256Mi"
+      cpu: "100m"
+    limits:
+      memory: "512Mi"
+      cpu: "250m"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Redis 7.2
+redis7:
+  enabled: true
+  image: redis:7.2-alpine
+  storageClass: ""
+  storageSize: 10Gi
+  resources:
+    requests:
+      memory: "256Mi"
+      cpu: "100m"
+    limits:
+      memory: "512Mi"
+      cpu: "250m"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# ClickHouse
+clickhouse:
+  enabled: true
+  image: clickhouse/clickhouse-server:25.8.12.129
+  storageClass: ""
+  storageSize: 100Gi
+  # Number of replicas - single node to match docker-compose setup
+  replicas: 1
+  # Disable replication to match docker-compose setup
+  # The docker-compose setup does NOT set CLICKHOUSE_REPLICATION or CLICKHOUSE_ENABLE_CLUSTER
+  # Setting these to true on a fresh deployment causes migration errors because
+  # distributed tables don't exist yet (chicken-and-egg problem)
+  replication: false
+  # Disable cluster mode for hobby deployment
+  # The DEPLOYMENT=hobby env var triggers simpler code paths in PostHog
+  enableCluster: false
+  clusterName: ""
+  resources:
+    requests:
+      memory: "2Gi"
+      cpu: "1000m"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Zookeeper (needed for ClickHouse replicated tables - REQUIRED for PostHog migrations)
+# PostHog's migrate_clickhouse command hardcodes replicated=True, which requires ZooKeeper
+zookeeper:
+  enabled: true
+  image: zookeeper:3.7.0
+  storageClass: ""
+  dataStorageSize: 10Gi
+  datalogStorageSize: 10Gi
+  logsStorageSize: 5Gi
+  resources:
+    requests:
+      memory: "512Mi"
+      cpu: "250m"
+    limits:
+      memory: "1Gi"
+      cpu: "500m"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Kafka (Redpanda) - Self-hosted Kafka broker
+kafka:
+  enabled: true
+  image: docker.redpanda.com/redpandadata/redpanda:v25.1.9
+  storageClass: ""
+  storageSize: 50Gi
+  retention:
+    hours: 24
+    ms: 86400000
+    checkIntervalMs: 300000
+  # Create required Kafka topics on deployment
+  createTopics: true
+  topics:
+    - name: clickhouse_events_json
+      partitions: 1
+      replicationFactor: 1
+    - name: clickhouse_events_json_overflow
+      partitions: 1
+      replicationFactor: 1
+    - name: events_plugin_ingestion
+      partitions: 1
+      replicationFactor: 1
+    - name: clickhouse_app_metrics2
+      partitions: 1
+      replicationFactor: 1
+    - name: session_recording_snapshot_item_events
+      partitions: 1
+      replicationFactor: 1
+    - name: log_entries
+      partitions: 1
+      replicationFactor: 1
+    - name: events_dead_letter_queue
+      partitions: 1
+      replicationFactor: 1
+  resources:
+    requests:
+      memory: "1Gi"
+      cpu: "500m"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# MinIO Object Storage (disabled if external.objectStorage.enabled is true)
+objectstorage:
+  enabled: true
+  image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+  storageClass: ""
+  storageSize: 50Gi
+  accessKey: "object_storage_root_user"
+  secretKey: "object_storage_root_password"
+  resources:
+    requests:
+      memory: "512Mi"
+      cpu: "250m"
+    limits:
+      memory: "1Gi"
+      cpu: "500m"
+  service:
+    type: ClusterIP
+    ports:
+      api: 19000
+      console: 19001
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# SeaweedFS - S3-compatible storage for session recordings
+# Uses 'weed server' command to start master, volume, filer, and S3 gateway
+seaweedfs:
+  enabled: true
+  image: chrislusf/seaweedfs:latest
+  storageClass: ""
+  storageSize: 50Gi
+  resources:
+    requests:
+      memory: "512Mi"
+      cpu: "250m"
+    limits:
+      memory: "1Gi"
+      cpu: "500m"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Elasticsearch - Search and analytics engine
+# Security is disabled (xpack.security.enabled=false) for single-node setup
+# Runs as UID 1000 with proper security context
+elasticsearch:
+  enabled: true
+  image: elasticsearch:7.17.28
+  storageClass: ""
+  storageSize: 20Gi
+  resources:
+    requests:
+      memory: "1Gi"
+      cpu: "500m"
+    limits:
+      memory: "2Gi"
+      cpu: "1000m"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# PostHog Web Service
+web:
+  enabled: true
+  image: posthog/posthog:latest
+  replicas: 1
+  # Wait for async migrations check job to complete before starting web pod
+  # NOTE: This creates a potential circular dependency:
+  # - Async migrations check needs ClickHouse tables to exist
+  # - Web pod creates those tables when it runs migrations
+  # However, the check job handles missing tables gracefully (exits successfully),
+  # so this should work. The check will complete quickly even if tables don't exist,
+  # then web can start and create the tables.
+  # Recommended: Keep this as false unless you specifically need this dependency
+  waitForAsyncMigrationsCheck: false
+  # ClickHouse HTTP timeout in seconds (default: 300 = 5 minutes)
+  clickhouseHttpTimeout: "300"
+  resources:
+    requests:
+      memory: "1Gi"
+      cpu: "500m"
+  livestreamHost: "https://posthog.example.com:8666"
+  otel:
+    serviceName: "posthog"
+    exporterOtlpEndpoint: ""
+    sdkDisabled: "true"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# PostHog Worker
+worker:
+  enabled: true
+  image: posthog/posthog:latest
+  replicas: 1
+  # ClickHouse HTTP timeout in seconds (defaults to web.clickhouseHttpTimeout if not set)
+  clickhouseHttpTimeout: "300"
+  resources:
+    requests:
+      memory: "1Gi"
+      cpu: "500m"
+    limits:
+      memory: "2Gi"
+      cpu: "1000m"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# PostHog Plugins (Plugin Server)
+plugins:
+  enabled: true
+  image: posthog/posthog:latest
+  replicas: 1
+  # MaxMind GeoIP database configuration
+  downloadMmdb: true # Automatically download MaxMind database on startup
+  # Optional: Use persistent volume for MMDB (if not set, uses emptyDir)
+  # mmdbVolume:
+  #   claimName: "posthog-mmdb-pvc"
+  # Session recording S3 upload timeout in milliseconds (default: 300000 = 5 minutes)
+  # Increase this if you're experiencing timeout errors when uploading large session recording batches to S3
+  # The PostHog default is 10000ms (10s), but errors show 30000ms - this setting overrides it
+  # Recommended: 300000 (5 minutes) or higher for slower network connections or large batches
+  sessionRecordingS3UploadTimeoutMs: "300000"
+  # AWS SDK HTTP timeout in milliseconds (optional, for AWS SDK-level timeout configuration)
+  # Default AWS SDK timeout is 120000ms (2 minutes), but we set it higher to match PostHog timeout
+  awsSdkHttpTimeout: "300000"
+  # AWS SDK connection timeout in milliseconds (optional)
+  # Default is 15000ms (15 seconds)
+  awsSdkConnectTimeout: "30000"
+  resources:
+    requests:
+      memory: "1Gi"
+      cpu: "500m"
+    limits:
+      memory: "2Gi"
+      cpu: "1000m"
+  # Redis configuration - uses full service name (will be prefixed with release name)
+  cdpRedis:
+    host: redis7  # Service name, will be resolved to <release-name>-redis7
+    port: 6379
+  logsRedis:
+    host: redis7  # Service name, will be resolved to <release-name>-redis7
+    port: 6379
+    tls: "false"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# PostHog Temporal Django Worker
+temporalDjangoWorker:
+  enabled: true
+  image: posthog/posthog:latest
+  replicas: 1
+  resources:
+    requests:
+      memory: "512Mi"
+      cpu: "250m"
+    limits:
+      memory: "1Gi"
+      cpu: "500m"
+  # AI-specific Temporal Worker for max-ai-task-queue
+  # This worker handles AI Copilot workflows
+  aiWorker:
+    enabled: true
+    replicas: 1
+    resources:
+      requests:
+        memory: "512Mi"
+        cpu: "250m"
+      limits:
+        memory: "1Gi"
+        cpu: "500m"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Async Migrations Check
+asyncMigrationsCheck:
+  enabled: true
+  image: posthog/posthog:latest
+  skipAsyncMigrationsSetup: "0"  # Set to 0 to match docker compose - migrations are still run by web service
+  # ClickHouse HTTP timeout in seconds (defaults to web.clickhouseHttpTimeout if not set)
+  clickhouseHttpTimeout: "300"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Caddy Proxy
+proxy:
+  enabled: false
+  image: caddy:latest
+  resources:
+    requests:
+      memory: "128Mi"
+      cpu: "100m"
+    limits:
+      memory: "256Mi"
+      cpu: "200m"
+  tlsBlock: ""
+  host: "posthog.example.com, http://, https://"
+  service:
+    type: LoadBalancer
+    ports:
+      http: 80
+      https: 443
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Temporal
+temporal:
+  enabled: true
+  image: temporalio/auto-setup:1.20.0
+  enableES: "false"
+  resources:
+    requests:
+      memory: "512Mi"
+      cpu: "250m"
+    limits:
+      memory: "1Gi"
+      cpu: "500m"
+  service:
+    type: ClusterIP
+    ports:
+      frontend: 7233
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Temporal UI
+temporalUI:
+  enabled: true
+  image: temporalio/ui:2.31.2
+  resources:
+    requests:
+      memory: "256Mi"
+      cpu: "100m"
+    limits:
+      memory: "512Mi"
+      cpu: "200m"
+  service:
+    type: ClusterIP
+    ports:
+      http: 8080
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Temporal Admin Tools
+temporalAdminTools:
+  enabled: true
+  image: temporalio/admin-tools:1.20.0
+  resources:
+    requests:
+      memory: "128Mi"
+      cpu: "50m"
+    limits:
+      memory: "256Mi"
+      cpu: "100m"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Cyclotron Janitor
+cyclotronJanitor:
+  enabled: true
+  image: ghcr.io/posthog/posthog/cyclotron-janitor:master
+  resources:
+    requests:
+      memory: "256Mi"
+      cpu: "100m"
+    limits:
+      memory: "512Mi"
+      cpu: "250m"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Capture
+capture:
+  enabled: true
+  image: ghcr.io/posthog/posthog/capture:master
+  replicas: 1
+  resources:
+    requests:
+      memory: "256Mi"
+      cpu: "100m"
+    limits:
+      memory: "512Mi"
+      cpu: "250m"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Replay Capture - Requires REDIS_URL and Kafka environment variables (automatically configured)
+# Uses capture image with CAPTURE_MODE=recordings (same as docker compose)
+replayCapture:
+  enabled: true
+  image: ghcr.io/posthog/posthog/capture:master
+  replicas: 1
+  # Kafka topic configuration
+  kafkaEventsTopic: "clickhouse_events_json"
+  kafkaOverflowTopic: "clickhouse_events_json_overflow"
+  resources:
+    requests:
+      memory: "256Mi"
+      cpu: "100m"
+    limits:
+      memory: "512Mi"
+      cpu: "250m"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Property Definitions RS
+propertyDefsRs:
+  enabled: true
+  image: ghcr.io/posthog/posthog/property-defs-rs:master
+  replicas: 1
+  resources:
+    requests:
+      memory: "256Mi"
+      cpu: "100m"
+    limits:
+      memory: "512Mi"
+      cpu: "250m"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Livestream - Real-time event streaming service
+# ConfigMap with configs.yaml/configs.toml is automatically created and mounted at /configs
+livestream:
+  enabled: true
+  image: ghcr.io/posthog/livestream:main
+  jwtSecret: "" # Will use global.secretKey if not provided
+  # Kafka configuration
+  kafkaTopic: "events_plugin_ingestion" # Kafka topic for event ingestion
+  # MaxMind GeoIP database configuration
+  mmdbPath: "/tmp/GeoLite2-City.mmdb" # Path to MaxMind GeoIP database file
+  downloadMmdb: true # Automatically download MaxMind database on startup (uses public mirror)
+  resources:
+    requests:
+      memory: "256Mi"
+      cpu: "100m"
+    limits:
+      memory: "512Mi"
+      cpu: "250m"
+  service:
+    type: ClusterIP
+    ports:
+      http: 8080
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Feature Flags
+featureFlags:
+  enabled: true
+  image: ghcr.io/posthog/posthog/feature-flags:master
+  replicas: 1
+  # MaxMind GeoIP database configuration
+  downloadMmdb: true # Automatically download MaxMind database on startup
+  # Optional: Use persistent volume for MMDB (if not set, uses emptyDir)
+  # mmdbVolume:
+  #   claimName: "posthog-mmdb-pvc"
+  resources:
+    requests:
+      memory: "256Mi"
+      cpu: "100m"
+    limits:
+      memory: "512Mi"
+      cpu: "250m"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# HTTPProxy configuration (Contour)
+# Capture routes (/capture, /batch, /e, /i/v0/e) are auto-generated when capture.enabled=true
+ingress:
+  enabled: true
+  fqdn: "posthog.example.com"
+  annotations: {}
+  routes:
+    - path: "/"
+      service: "web"
+      port: 8000
+  tls:
+    secretName: "" # e.g., "posthog-tls" or "wildcard-example-com-tls"
+  # Legacy hosts format (for backward compatibility)
+  hosts:
+    - host: posthog.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+
+# Global node selector, tolerations, and affinity (applied to all components unless overridden)
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Per-component node selector, tolerations, and affinity (overrides global settings)
+# Example:
+# postgresql:
+#   nodeSelector:
+#     node-type: database
+#   tolerations:
+#     - key: "database"
+#       operator: "Equal"
+#       value: "true"
+#       effect: "NoSchedule"
+#   affinity: {}
+
+# Pod security context
+podSecurityContext:
+  fsGroup: 2000
+
+# Security context
+securityContext:
+  capabilities:
+    drop:
+    - ALL
+  readOnlyRootFilesystem: false
+  runAsNonRoot: true
+  runAsUser: 1000
+
+# Service account
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ""
+
+# Pod disruption budget
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
+
+# Network policies
+networkPolicy:
+  enabled: false
+
+# Monitoring
+monitoring:
+  enabled: false
+  serviceMonitor:
+    enabled: false

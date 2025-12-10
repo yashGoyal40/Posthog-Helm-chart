@@ -1,0 +1,178 @@
+{{- if .Values.livestream.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "posthog.fullname" . }}-livestream-config
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: livestream
+data:
+  configs.yaml: |
+    server:
+      port: 8080
+      host: "0.0.0.0"
+    # JWT secret - must match SECRET_KEY used by web service for JWT validation
+    # The LIVESTREAM_JWT_SECRET environment variable takes precedence if set
+    jwt:
+      secret: {{ .Values.global.secretKey | quote }}
+    mmdb:
+      path: {{ .Values.livestream.mmdbPath | default "/tmp/GeoLite2-City.mmdb" | quote }}
+    kafka:
+      brokers: {{ include "posthog.kafkaHostsDirect" . | quote }}
+      topic: {{ .Values.livestream.kafkaTopic | default "events_plugin_ingestion" | quote }}
+  configs.toml: |
+    [server]
+    port = 8080
+    host = "0.0.0.0"
+    
+    # JWT secret - must match SECRET_KEY used by web service for JWT validation
+    # The LIVESTREAM_JWT_SECRET environment variable takes precedence if set
+    [jwt]
+    secret = {{ .Values.global.secretKey | quote }}
+    
+    [mmdb]
+    path = {{ .Values.livestream.mmdbPath | default "/tmp/GeoLite2-City.mmdb" | quote }}
+    
+    [kafka]
+    brokers = {{ include "posthog.kafkaHostsDirect" . | quote }}
+    topic = {{ .Values.livestream.kafkaTopic | default "events_plugin_ingestion" | quote }}
+  configs.yml: |
+    server:
+      port: 8080
+      host: "0.0.0.0"
+    # JWT secret - must match SECRET_KEY used by web service for JWT validation
+    # The LIVESTREAM_JWT_SECRET environment variable takes precedence if set
+    jwt:
+      secret: {{ .Values.global.secretKey | quote }}
+    mmdb:
+      path: {{ .Values.livestream.mmdbPath | default "/tmp/GeoLite2-City.mmdb" | quote }}
+    kafka:
+      brokers: {{ include "posthog.kafkaHostsDirect" . | quote }}
+      topic: {{ .Values.livestream.kafkaTopic | default "events_plugin_ingestion" | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "posthog.fullname" . }}-livestream
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: livestream
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "posthog.selectorLabels" . | nindent 6 }}
+      component: livestream
+  template:
+    metadata:
+      labels:
+        {{- include "posthog.selectorLabels" . | nindent 8 }}
+        component: livestream
+    spec:
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+      {{- include "posthog.initContainer.kafka" . | nindent 6 }}
+      {{- include "posthog.initContainer.kafkaTopics" . | nindent 6 }}
+      {{- if .Values.livestream.downloadMmdb }}
+      - name: download-mmdb
+        image: curlimages/curl:latest
+        command:
+        - sh
+        - -c
+        - |
+          MMDB_PATH={{ .Values.livestream.mmdbPath | default "/tmp/GeoLite2-City.mmdb" }}
+          MMDB_DIR=$(dirname "$MMDB_PATH")
+          mkdir -p "$MMDB_DIR"
+          echo "Downloading MaxMind GeoLite2 City database..."
+          curl -L -o "$MMDB_PATH" "https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-City.mmdb" || echo "Warning: Failed to download MaxMind database. You may need to provide your own."
+          if [ -f "$MMDB_PATH" ]; then
+            echo "MaxMind database downloaded successfully to $MMDB_PATH"
+            ls -lh "$MMDB_PATH"
+          fi
+        volumeMounts:
+        - name: mmdb
+          mountPath: /tmp
+      {{- end }}
+      containers:
+      - name: livestream
+        image: {{ include "posthog.imageRegistry" . }}{{ .Values.livestream.image }}
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        ports:
+        - name: http
+          containerPort: 8080
+          protocol: TCP
+        env:
+        # JWT secret for validating tokens signed by the web service
+        # Uses the same secret-key as the web service (SECRET_KEY) to ensure JWT signature validation works
+        - name: LIVESTREAM_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: {{ include "posthog.fullname" . }}-secrets
+              key: secret-key
+        - name: CONFIG_PATH
+          value: "/configs"
+        - name: KAFKA_BROKERS
+          value: {{ include "posthog.kafkaHostsDirect" . | quote }}
+        - name: KAFKA_TOPIC
+          value: {{ .Values.livestream.kafkaTopic | default "events_plugin_ingestion" | quote }}
+        volumeMounts:
+        - name: configs
+          mountPath: /configs
+          readOnly: true
+        {{- if .Values.livestream.downloadMmdb }}
+        - name: mmdb
+          mountPath: /tmp
+        {{- end }}
+        livenessProbe:
+          tcpSocket:
+            port: http
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          tcpSocket:
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 5
+        resources:
+          {{- toYaml .Values.livestream.resources | nindent 10 }}
+      volumes:
+      - name: configs
+        configMap:
+          name: {{ include "posthog.fullname" . }}-livestream-config
+      {{- if .Values.livestream.downloadMmdb }}
+      - name: mmdb
+        emptyDir: {}
+      {{- end }}
+      {{- with (default .Values.nodeSelector .Values.livestream.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.affinity .Values.livestream.affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.tolerations .Values.livestream.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "posthog.fullname" . }}-livestream
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: livestream
+spec:
+  type: {{ .Values.livestream.service.type }}
+  ports:
+  - port: {{ .Values.livestream.service.ports.http }}
+    targetPort: http
+    protocol: TCP
+    name: http
+  selector:
+    {{- include "posthog.selectorLabels" . | nindent 4 }}
+    component: livestream
+{{- end }}

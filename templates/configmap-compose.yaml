@@ -1,0 +1,54 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "posthog.fullname" . }}-compose
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+data:
+  start: |
+    #!/bin/bash
+    /compose/wait
+    ./bin/migrate
+    ./bin/docker-server
+  temporal-django-worker: |
+    #!/bin/bash
+    ./bin/temporal-django-worker
+  temporal-django-worker-ai: |
+    #!/bin/bash
+    ./bin/temporal-django-worker --task-queue max-ai-task-queue
+  wait: |
+    #!/usr/bin/env python3
+
+    import socket
+    import time
+    import os
+
+    def loop():
+        print("Waiting for ClickHouse and Postgres to be ready")
+        try:
+            # Check ClickHouse
+            clickhouse_host = '{{ include "posthog.fullname" . }}-clickhouse'
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.connect((clickhouse_host, 9000))
+            print("Clickhouse is ready")
+            
+            # Check PostgreSQL - use external host if configured, otherwise internal service
+            {{- if .Values.external.postgresql.enabled }}
+            postgres_host = '{{ .Values.external.postgresql.host }}'
+            postgres_port = {{ .Values.external.postgresql.port }}
+            {{- else }}
+            postgres_host = '{{ include "posthog.fullname" . }}-postgresql'
+            postgres_port = 5432
+            {{- end }}
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.connect((postgres_host, postgres_port))
+            print("Postgres is ready")
+        except ConnectionRefusedError as e:
+            time.sleep(5)
+            loop()
+        except Exception as e:
+            print(f"Error connecting: {e}")
+            time.sleep(5)
+            loop()
+
+    loop()

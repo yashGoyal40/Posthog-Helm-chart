@@ -1,0 +1,115 @@
+{{- if .Values.proxy.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "posthog.fullname" . }}-proxy
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: proxy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "posthog.selectorLabels" . | nindent 6 }}
+      component: proxy
+  template:
+    metadata:
+      labels:
+        {{- include "posthog.selectorLabels" . | nindent 8 }}
+        component: proxy
+    spec:
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+      - name: caddy
+        image: {{ include "posthog.imageRegistry" . }}{{ .Values.proxy.image }}
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        ports:
+        - name: http
+          containerPort: 80
+          protocol: TCP
+        - name: https
+          containerPort: 443
+          protocol: TCP
+        env:
+        - name: CADDY_TLS_BLOCK
+          value: {{ .Values.proxy.tlsBlock | quote }}
+        - name: CADDY_HOST
+          value: {{ .Values.proxy.host | quote }}
+        volumeMounts:
+        - name: data
+          mountPath: /data
+        - name: config
+          mountPath: /config
+        resources:
+          {{- toYaml .Values.proxy.resources | nindent 10 }}
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: {{ include "posthog.fullname" . }}-caddy-data
+      - name: config
+        persistentVolumeClaim:
+          claimName: {{ include "posthog.fullname" . }}-caddy-config
+      {{- with (default .Values.nodeSelector .Values.proxy.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.affinity .Values.proxy.affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.tolerations .Values.proxy.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "posthog.fullname" . }}-caddy-data
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: proxy
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "posthog.fullname" . }}-caddy-config
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: proxy
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "posthog.fullname" . }}-proxy
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: proxy
+spec:
+  type: {{ .Values.proxy.service.type }}
+  ports:
+  - port: {{ .Values.proxy.service.ports.http }}
+    targetPort: http
+    protocol: TCP
+    name: http
+  - port: {{ .Values.proxy.service.ports.https }}
+    targetPort: https
+    protocol: TCP
+    name: https
+  selector:
+    {{- include "posthog.selectorLabels" . | nindent 4 }}
+    component: proxy
+{{- end }}

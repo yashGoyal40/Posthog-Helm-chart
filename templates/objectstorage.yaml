@@ -1,0 +1,118 @@
+{{- if and .Values.objectstorage.enabled (not .Values.external.objectStorage.enabled) }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "posthog.fullname" . }}-objectstorage
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: objectstorage
+spec:
+  serviceName: {{ include "posthog.fullname" . }}-objectstorage
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "posthog.selectorLabels" . | nindent 6 }}
+      component: objectstorage
+  template:
+    metadata:
+      labels:
+        {{- include "posthog.selectorLabels" . | nindent 8 }}
+        component: objectstorage
+    spec:
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+      - name: minio
+        image: {{ include "posthog.imageRegistry" . }}{{ .Values.objectstorage.image }}
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /data
+          minio server /data --console-address ":19001"
+        ports:
+        - name: api
+          containerPort: 19000
+          protocol: TCP
+        - name: console
+          containerPort: 19001
+          protocol: TCP
+        env:
+        - name: MINIO_ROOT_USER
+          value: {{ .Values.objectstorage.accessKey | quote }}
+        - name: MINIO_ROOT_PASSWORD
+          value: {{ .Values.objectstorage.secretKey | quote }}
+        volumeMounts:
+        - name: data
+          mountPath: /data
+        livenessProbe:
+          httpGet:
+            path: /minio/health/live
+            port: 19000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /minio/health/ready
+            port: 19000
+          initialDelaySeconds: 10
+          periodSeconds: 5
+        resources:
+          {{- toYaml .Values.objectstorage.resources | nindent 10 }}
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: {{ include "posthog.fullname" . }}-objectstorage-data
+      {{- with (default .Values.nodeSelector .Values.objectstorage.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.affinity .Values.objectstorage.affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.tolerations .Values.objectstorage.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "posthog.fullname" . }}-objectstorage-data
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: objectstorage
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.objectstorage.storageClass }}
+  storageClassName: {{ .Values.objectstorage.storageClass }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.objectstorage.storageSize }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "posthog.fullname" . }}-objectstorage
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: objectstorage
+spec:
+  type: {{ .Values.objectstorage.service.type }}
+  ports:
+  - port: {{ .Values.objectstorage.service.ports.api }}
+    targetPort: api
+    protocol: TCP
+    name: api
+  - port: {{ .Values.objectstorage.service.ports.console }}
+    targetPort: console
+    protocol: TCP
+    name: console
+  selector:
+    {{- include "posthog.selectorLabels" . | nindent 4 }}
+    component: objectstorage
+{{- end }}

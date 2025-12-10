@@ -1,0 +1,105 @@
+{{- if .Values.ingress.enabled -}}
+apiVersion: projectcontour.io/v1
+kind: HTTPProxy
+metadata:
+  name: {{ include "posthog.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  routes:
+    {{- /* Route capture endpoints to the Rust capture service (no CSRF) */ -}}
+    {{- if .Values.capture.enabled }}
+    - conditions:
+        - prefix: /capture
+      services:
+        - name: {{ include "posthog.fullname" . }}-capture
+          port: 3000
+    - conditions:
+        - prefix: /batch
+      services:
+        - name: {{ include "posthog.fullname" . }}-capture
+          port: 3000
+    - conditions:
+        - prefix: /e
+      services:
+        - name: {{ include "posthog.fullname" . }}-capture
+          port: 3000
+    - conditions:
+        - prefix: /i/v0/e
+      services:
+        - name: {{ include "posthog.fullname" . }}-capture
+          port: 3000
+    {{- end }}
+    {{- /* Route replay endpoints to the replay-capture service */ -}}
+    {{- /* Note: Session recording uses /s/ path - using /s/ (with trailing slash) to avoid conflicts with web UI paths like /sessions, /settings, etc. */ -}}
+    {{- if .Values.replayCapture.enabled }}
+    - conditions:
+        - prefix: /s/
+      services:
+        - name: {{ include "posthog.fullname" . }}-replay-capture
+          port: 3000
+    - conditions:
+        - prefix: /replay
+      services:
+        - name: {{ include "posthog.fullname" . }}-replay-capture
+          port: 3000
+    {{- end }}
+    {{- /* Route livestream endpoints for live events */ -}}
+    {{- /* Note: Path rewrite strips /livestream prefix so service receives requests at root path */ -}}
+    {{- /* enableWebsockets: true is required for WebSocket connections (wss://) */ -}}
+    {{- if .Values.livestream.enabled }}
+    - conditions:
+        - prefix: /livestream
+      enableWebsockets: true
+      timeoutPolicy:
+        idle: 3600s
+        response: 3600s
+      pathRewritePolicy:
+        replacePrefix:
+          - prefix: /livestream
+            replacement: /
+      services:
+        - name: {{ include "posthog.fullname" . }}-livestream
+          port: {{ .Values.livestream.service.ports.http | default 8080 }}
+    {{- end }}
+    {{- /* Additional custom routes from values */ -}}
+    {{- if .Values.ingress.routes }}
+      {{- range .Values.ingress.routes }}
+      {{- /* Skip capture routes if already added above */ -}}
+      {{- if not (or (eq .service "capture") (has .path (list "/capture" "/batch" "/e" "/i/v0/e"))) }}
+    - conditions:
+        - prefix: {{ .path | default "/" }}
+      {{- if .pathRewrite }}
+      pathRewritePolicy:
+        replacePrefix:
+          - prefix: {{ .pathRewrite.prefix }}
+            replacement: {{ .pathRewrite.replacement }}
+      {{- end }}
+      services:
+        - name: {{ include "posthog.fullname" $ }}-{{ .service | default "web" }}
+          port: {{ .port | default 8000 }}
+      {{- end }}
+      {{- end }}
+    {{- else }}
+      {{- range .Values.ingress.hosts }}
+        {{- range .paths }}
+    - conditions:
+        - prefix: {{ .path | default "/" }}
+      services:
+        - name: {{ include "posthog.fullname" $ }}-web
+          port: 8000
+        {{- end }}
+      {{- end }}
+    {{- end }}
+  virtualhost:
+    fqdn: {{ .Values.ingress.fqdn | default (index .Values.ingress.hosts 0).host | quote }}
+    {{- if and .Values.ingress.tls .Values.ingress.tls.secretName }}
+    tls:
+      secretName: {{ .Values.ingress.tls.secretName | quote }}
+    {{- end }}
+{{- end }}

@@ -1,0 +1,125 @@
+{{- if .Values.elasticsearch.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "posthog.fullname" . }}-elasticsearch
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: elasticsearch
+spec:
+  serviceName: {{ include "posthog.fullname" . }}-elasticsearch
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "posthog.selectorLabels" . | nindent 6 }}
+      component: elasticsearch
+  template:
+    metadata:
+      labels:
+        {{- include "posthog.selectorLabels" . | nindent 8 }}
+        component: elasticsearch
+    spec:
+      securityContext:
+        fsGroup: 1000
+        runAsUser: 1000
+      containers:
+      - name: elasticsearch
+        image: {{ include "posthog.imageRegistry" . }}{{ .Values.elasticsearch.image }}
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        ports:
+        - name: http
+          containerPort: 9200
+          protocol: TCP
+        - name: transport
+          containerPort: 9300
+          protocol: TCP
+        env:
+        - name: discovery.type
+          value: "single-node"
+        - name: ES_JAVA_OPTS
+          value: "-Xms512m -Xmx512m"
+        - name: xpack.security.enabled
+          value: "false"
+        - name: xpack.security.http.ssl.enabled
+          value: "false"
+        - name: xpack.security.transport.ssl.enabled
+          value: "false"
+        securityContext:
+          capabilities:
+            add:
+            - IPC_LOCK
+          runAsUser: 1000
+          runAsNonRoot: true
+        volumeMounts:
+        - name: data
+          mountPath: /usr/share/elasticsearch/data
+        livenessProbe:
+          httpGet:
+            path: /_cluster/health
+            port: 9200
+          initialDelaySeconds: 60
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /_cluster/health
+            port: 9200
+          initialDelaySeconds: 30
+          periodSeconds: 5
+        resources:
+          {{- toYaml .Values.elasticsearch.resources | nindent 10 }}
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: {{ include "posthog.fullname" . }}-elasticsearch-data
+      {{- with (default .Values.nodeSelector .Values.elasticsearch.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.affinity .Values.elasticsearch.affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.tolerations .Values.elasticsearch.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "posthog.fullname" . }}-elasticsearch-data
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: elasticsearch
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.elasticsearch.storageClass }}
+  storageClassName: {{ .Values.elasticsearch.storageClass }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.elasticsearch.storageSize }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "posthog.fullname" . }}-elasticsearch
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: elasticsearch
+spec:
+  type: ClusterIP
+  ports:
+  - port: 9200
+    targetPort: http
+    protocol: TCP
+    name: http
+  - port: 9300
+    targetPort: transport
+    protocol: TCP
+    name: transport
+  selector:
+    {{- include "posthog.selectorLabels" . | nindent 4 }}
+    component: elasticsearch
+{{- end }}

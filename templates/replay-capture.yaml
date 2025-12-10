@@ -1,0 +1,76 @@
+{{- if .Values.replayCapture.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "posthog.fullname" . }}-replay-capture
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: replay-capture
+spec:
+  type: ClusterIP
+  ports:
+    - port: 3000
+      targetPort: 3000
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "posthog.selectorLabels" . | nindent 4 }}
+    component: replay-capture
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "posthog.fullname" . }}-replay-capture
+  labels:
+    {{- include "posthog.labels" . | nindent 4 }}
+    component: replay-capture
+spec:
+  replicas: {{ .Values.replayCapture.replicas }}
+  selector:
+    matchLabels:
+      {{- include "posthog.selectorLabels" . | nindent 6 }}
+      component: replay-capture
+  template:
+    metadata:
+      labels:
+        {{- include "posthog.selectorLabels" . | nindent 8 }}
+        component: replay-capture
+    spec:
+      serviceAccountName: {{ include "posthog.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+      {{- include "posthog.initContainer.redis" . | nindent 6 }}
+      {{- include "posthog.initContainer.redis7" . | nindent 6 }}
+      {{- include "posthog.initContainer.kafka" . | nindent 6 }}
+      {{- include "posthog.initContainer.kafkaTopics" . | nindent 6 }}
+      containers:
+      - name: replay-capture
+        image: {{ include "posthog.imageRegistry" . }}{{ .Values.replayCapture.image | default "ghcr.io/posthog/posthog/capture:master" }}
+        imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+        env:
+        - name: REDIS_URL
+          value: {{ include "posthog.redisUrl" . | quote }}
+        - name: KAFKA_HOSTS
+          value: {{ include "posthog.kafkaHostsDirect" . | quote }}
+        - name: KAFKA_TOPIC
+          value: "session_recording_snapshot_item_events"
+        - name: ADDRESS
+          value: "0.0.0.0:3000"
+        - name: CAPTURE_MODE
+          value: "recordings"
+        resources:
+          {{- toYaml .Values.replayCapture.resources | nindent 10 }}
+      {{- with (default .Values.nodeSelector .Values.replayCapture.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.affinity .Values.replayCapture.affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.tolerations .Values.replayCapture.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

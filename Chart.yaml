@@ -1,0 +1,15 @@
+apiVersion: v2
+name: posthog
+description: A Helm chart for PostHog - Product analytics platform
+type: application
+version: 1.0.0
+appVersion: "latest"
+keywords:
+  - posthog
+  - analytics
+  - product-analytics
+home: https://posthog.com
+sources:
+  - https://github.com/PostHog/posthog
+maintainers:
+  - name: PostHog Team
